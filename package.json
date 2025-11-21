@@ -1,0 +1,26 @@
+{
+  "name": "xandsol-buy-sell-bot",
+  "version": "1.0.0",
+  "description": "A simple bot to buy and sell xandSOL on alternating hours to keep price data fresh.",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "ts-node src/index.ts",
+    "build": "tsc",
+    "prod": "node dist/index.js"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.87.0",
+    "axios": "^1.6.2",
+    "bs58": "^5.0.0",
+    "cross-fetch": "^4.0.0",
+    "dotenv": "^16.3.1",
+    "node-cron": "^3.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/node-cron": "^3.0.11",
+    "ts-node": "^10.9.1",
+    "typescript": "^5.3.2"
+  }
+}
+
