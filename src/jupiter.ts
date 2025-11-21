@@ -58,7 +58,7 @@ export async function getSwapTransaction(quoteResponse: QuoteResponse): Promise<
   }
 }
 
-export async function executeSwap(swapTransaction: string): Promise<string | null> {
+export async function executeSwap(swapTransaction: string): Promise<{ txid: string | null, isSlippageError: boolean }> {
   try {
     // deserialize the transaction
     const swapTransactionBuf = Buffer.from(swapTransaction, 'base64');
@@ -75,9 +75,16 @@ export async function executeSwap(swapTransaction: string): Promise<string | nul
     });
 
     await CONNECTION.confirmTransaction(txid);
-    return txid;
-  } catch (error) {
+    return { txid, isSlippageError: false };
+  } catch (error: any) {
     console.error('Error executing swap:', error);
-    return null;
+    
+    // Check if error is slippage-related
+    const errorMsg = error?.message || error?.toString() || '';
+    const isSlippageError = errorMsg.toLowerCase().includes('slippage') || 
+                           errorMsg.toLowerCase().includes('price impact') ||
+                           errorMsg.includes('0x1771'); // Slippage tolerance exceeded
+    
+    return { txid: null, isSlippageError };
   }
 }

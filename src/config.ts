@@ -8,7 +8,7 @@ export const RPC_URL = process.env.RPC_URL || 'https://api.mainnet-beta.solana.c
 export const PRIVATE_KEY = process.env.PRIVATE_KEY || '';
 export const TOKEN_MINT = new PublicKey(process.env.TOKEN_MINT || 'XAnDeUmMcqFyCdef9jzpNgtZPjTj3xUMj9eXKn2reFN');
 export const TRADE_AMOUNT_USD = parseFloat(process.env.TRADE_AMOUNT_USD || '10');
-export const SLIPPAGE_BPS = parseInt(process.env.SLIPPAGE_BPS || '50'); // 0.5%
+export const SLIPPAGE_BPS = parseInt(process.env.SLIPPAGE_BPS || '10'); // 0.1%
 
 if (!PRIVATE_KEY) {
   console.error('PRIVATE_KEY is missing in .env');
