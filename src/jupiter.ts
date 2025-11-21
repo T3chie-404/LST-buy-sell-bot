@@ -34,8 +34,16 @@ export async function getQuote(
     }
     const response = await axios.get(url, { headers });
     return response.data;
-  } catch (error) {
-    console.error('Error fetching quote from ' + JUP_API + ':', error);
+  } catch (error: any) {
+    // Check if it's a routing issue (Sanctum not available yet)
+    const errorData = error?.response?.data;
+    if (errorData?.errorCode === 'COULD_NOT_FIND_ANY_ROUTE') {
+      console.warn('⏳ No trading route available (Sanctum LST routing may not be active yet). Will retry next cycle.');
+      return null;
+    }
+    
+    // Other errors
+    console.error('Error fetching quote from ' + JUP_API + ':', error?.response?.data || error.message);
     return null;
   }
 }

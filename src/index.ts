@@ -17,6 +17,10 @@ let consecutiveFailures = 0;
 const MAX_CONSECUTIVE_FAILURES = 3;
 let isPaused = false;
 
+// Token metadata cache
+let tokenSymbol: string = 'TOKEN';
+let tokenName: string = 'Unknown Token';
+
 // Helper to get raw token balance
 async function getTokenBalance(mint: PublicKey): Promise<number> {
   try {
@@ -52,19 +56,44 @@ async function getSolPrice(): Promise<number> {
   }
 }
 
-// Get current xandSOL price in USD
-async function getXandSolPrice(): Promise<number> {
+// Get current token price in USD
+async function getTokenPrice(): Promise<number> {
   try {
     const priceResponse = await axios.get(`https://lite-api.jup.ag/price/v3?ids=${TOKEN_MINT.toString()}`, { timeout: 5000 });
     const price = priceResponse.data[TOKEN_MINT.toString()]?.usdPrice;
     if (!price) {
-      console.warn('xandSOL price not found, using SOL price as fallback');
+      console.warn(`${tokenSymbol} price not found, using SOL price as fallback`);
       return await getSolPrice();
     }
     return price;
   } catch (e) {
-    console.warn('Failed to fetch xandSOL price, using SOL price as fallback');
+    console.warn(`Failed to fetch ${tokenSymbol} price, using SOL price as fallback`);
     return await getSolPrice();
+  }
+}
+
+// Fetch token metadata from Jupiter
+async function fetchTokenMetadata(): Promise<void> {
+  try {
+    console.log('Fetching token metadata...');
+    const response = await axios.get('https://token.jup.ag/strict', { timeout: 10000 });
+    const tokens = response.data;
+    
+    const token = tokens.find((t: any) => t.address === TOKEN_MINT.toString());
+    
+    if (token) {
+      tokenSymbol = token.symbol || 'TOKEN';
+      tokenName = token.name || 'Unknown Token';
+      console.log(`✅ Token identified: ${tokenName} (${tokenSymbol})`);
+    } else {
+      console.warn(`⚠️ Token ${TOKEN_MINT.toString()} not found in Jupiter token list. Using generic names.`);
+      tokenSymbol = 'TOKEN';
+      tokenName = TOKEN_MINT.toString().substring(0, 8) + '...';
+    }
+  } catch (error) {
+    console.warn('Failed to fetch token metadata, using generic names.');
+    tokenSymbol = 'TOKEN';
+    tokenName = TOKEN_MINT.toString().substring(0, 8) + '...';
   }
 }
 
@@ -114,13 +143,13 @@ async function ensureSolBalance(): Promise<boolean> {
   }
 }
 
-async function buyXandSol() {
+async function buyToken() {
   if (isPaused) {
     console.error(`🛑 Bot paused due to ${consecutiveFailures} consecutive failures. Manual intervention required.`);
     return;
   }
 
-  console.log(`[${new Date().toISOString()}] Starting BUY cycle (SOL -> xandSOL)...`);
+  console.log(`[${new Date().toISOString()}] Starting BUY cycle (SOL -> ${tokenSymbol})...`);
   
   // Check SOL balance for gas
   const gasCheckOk = await ensureSolBalance();
@@ -137,7 +166,7 @@ async function buyXandSol() {
   const solAmount = TRADE_AMOUNT_USD / solPrice;
   const lamports = Math.floor(solAmount * LAMPORTS_PER_SOL);
   
-  console.log(`Buying $${TRADE_AMOUNT_USD} worth of xandSOL (~${solAmount.toFixed(4)} SOL)`);
+  console.log(`Buying $${TRADE_AMOUNT_USD} worth of ${tokenSymbol} (~${solAmount.toFixed(4)} SOL)`);
 
   // 3. Check SOL Balance (need gas + trade amount)
   let solBalance = await CONNECTION.getBalance(WALLET.publicKey);
@@ -172,11 +201,10 @@ async function buyXandSol() {
 
     const quote = await getQuote(SOL_MINT.toString(), TOKEN_MINT.toString(), lamports);
     if (!quote) {
-      if (attempt === MAX_SLIPPAGE_RETRIES) {
-        consecutiveFailures++;
-        checkCircuitBreaker();
-      }
-      continue;
+      // No route found - this is expected early in epoch for Sanctum LSTs
+      // Don't count as failure, just skip this cycle
+      console.log('⏭️  Skipping this BUY cycle. Will retry on next scheduled cycle.');
+      return;
     }
 
     const swapTx = await getSwapTransaction(quote);
@@ -209,13 +237,13 @@ async function buyXandSol() {
   }
 }
 
-async function sellXandSol() {
+async function sellToken() {
   if (isPaused) {
     console.error(`🛑 Bot paused due to ${consecutiveFailures} consecutive failures. Manual intervention required.`);
     return;
   }
 
-  console.log(`[${new Date().toISOString()}] Starting SELL cycle (xandSOL -> SOL)...`);
+  console.log(`[${new Date().toISOString()}] Starting SELL cycle (${tokenSymbol} -> SOL)...`);
 
   // Check SOL balance for gas
   const gasCheckOk = await ensureSolBalance();
@@ -225,17 +253,17 @@ async function sellXandSol() {
     return;
   }
 
-  // 1. Get xandSOL Balance
+  // 1. Get token balance
   const balance = await getTokenBalance(TOKEN_MINT);
-  const xandSolUi = await getUiTokenBalance(TOKEN_MINT);
-  const xandSolPrice = await getXandSolPrice();
-  const xandSolUsd = xandSolUi * xandSolPrice;
+  const tokenUi = await getUiTokenBalance(TOKEN_MINT);
+  const tokenPrice = await getTokenPrice();
+  const tokenUsd = tokenUi * tokenPrice;
   
   if (balance === 0) {
-    console.log('No xandSOL balance to sell.');
+    console.log(`No ${tokenSymbol} balance to sell.`);
     return;
   }
-  console.log(`Selling ${xandSolUi.toFixed(4)} xandSOL ($${xandSolUsd.toFixed(2)})...`);
+  console.log(`Selling ${tokenUi.toFixed(4)} ${tokenSymbol} ($${tokenUsd.toFixed(2)})...`);
 
   // 2. Get Quote and execute with slippage retry logic
   for (let attempt = 1; attempt <= MAX_SLIPPAGE_RETRIES; attempt++) {
@@ -246,11 +274,10 @@ async function sellXandSol() {
 
     const quote = await getQuote(TOKEN_MINT.toString(), SOL_MINT.toString(), balance);
     if (!quote) {
-      if (attempt === MAX_SLIPPAGE_RETRIES) {
-        consecutiveFailures++;
-        checkCircuitBreaker();
-      }
-      continue;
+      // No route found - this is expected early in epoch for Sanctum LSTs
+      // Don't count as failure, just skip this cycle
+      console.log('⏭️  Skipping this SELL cycle. Will retry on next scheduled cycle.');
+      return;
     }
 
     const swapTx = await getSwapTransaction(quote);
@@ -325,22 +352,26 @@ function checkCircuitBreaker() {
 }
 
 // Main Scheduler
-function startScheduler() {
-  console.log('🤖 xandSOL Bot Started (SOL/xandSOL Trading Mode + Auto-Gas)');
+async function startScheduler() {
+  // Fetch token metadata first
+  await fetchTokenMetadata();
+  
+  console.log(`🤖 ${tokenName} Trading Bot Started`);
   console.log(`Wallet: ${WALLET.publicKey.toString()}`);
-  console.log(`Target Token: ${TOKEN_MINT.toString()}`);
-  console.log(`Trading Pair: SOL ↔ xandSOL`);
+  console.log(`Target Token: ${tokenName} (${tokenSymbol})`);
+  console.log(`Token Address: ${TOKEN_MINT.toString()}`);
+  console.log(`Trading Pair: SOL ↔ ${tokenSymbol}`);
   console.log('Schedule: Buy every even hour, Sell every odd hour.');
   console.log('Gas Check: Will ensure min 0.02 SOL before every trade.');
 
   // Buy at minute 0 of every even hour (0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22)
   cron.schedule('0 0,2,4,6,8,10,12,14,16,18,20,22 * * *', () => {
-    buyXandSol();
+    buyToken();
   });
 
   // Sell at minute 0 of every odd hour (1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23)
   cron.schedule('0 1,3,5,7,9,11,13,15,17,19,21,23 * * *', () => {
-    sellXandSol();
+    sellToken();
   });
   
   // Run startup check asynchronously
@@ -352,13 +383,13 @@ async function checkStartupAndInitialTrade() {
   await checkStartup();
   
   // Always SELL first to establish known state (all in SOL)
-  // This prevents getting stuck with xandSOL if bot stops
-  console.log('⏱️  First trade (SELL) will execute in 15 seconds to establish known state. Press Ctrl+C to cancel.');
+  // This prevents getting stuck with tokens if bot stops
+  console.log(`⏱️  First trade (SELL) will execute in 15 seconds to establish known state. Press Ctrl+C to cancel.`);
   
   await new Promise(resolve => setTimeout(resolve, 15 * 1000));
   
-  console.log('⏰ 15-second delay complete. Executing initial SELL to convert all xandSOL → SOL...');
-  await sellXandSol();
+  console.log(`⏰ 15-second delay complete. Executing initial SELL to convert all ${tokenSymbol} → SOL...`);
+  await sellToken();
   
   console.log('✅ Known state established: All holdings in SOL. Normal schedule will begin.');
 }
@@ -366,7 +397,7 @@ async function checkStartupAndInitialTrade() {
 async function checkStartup() {
     // Get all prices
     const solPrice = await getSolPrice();
-    const xandSolPrice = await getXandSolPrice();
+    const tokenPrice = await getTokenPrice();
     
     // Check SOL balance
     const solBalance = await CONNECTION.getBalance(WALLET.publicKey);
@@ -382,23 +413,23 @@ async function checkStartup() {
     const usdcBalance = await getUiTokenBalance(USDC_MINT);
     console.log(`Current USDC Balance: $${usdcBalance.toFixed(2)}`);
 
-    // Check xandSOL balance
-    const xandBalance = await getUiTokenBalance(TOKEN_MINT);
-    const xandUsd = xandBalance * xandSolPrice;
-    console.log(`Current xandSOL Balance: ${xandBalance.toFixed(4)} xandSOL ($${xandUsd.toFixed(2)})`);
+    // Check token balance
+    const tokenBalance = await getUiTokenBalance(TOKEN_MINT);
+    const tokenUsd = tokenBalance * tokenPrice;
+    console.log(`Current ${tokenSymbol} Balance: ${tokenBalance.toFixed(4)} ${tokenSymbol} ($${tokenUsd.toFixed(2)})`);
 
-    // Ensure at least $10 worth of xandSOL for initial sell (if zero)
-    await ensureMinimalXandSol(xandBalance, xandSolPrice);
+    // Ensure at least $10 worth of token for initial sell (if zero)
+    await ensureMinimalToken(tokenBalance, tokenPrice);
 }
 
-async function ensureMinimalXandSol(currentBalance: number, xandSolPrice: number) {
+async function ensureMinimalToken(currentBalance: number, tokenPrice: number) {
     try {
-        // Calculate current USD value of xandSOL
-        const currentUsdValue = currentBalance * xandSolPrice;
+        // Calculate current USD value
+        const currentUsdValue = currentBalance * tokenPrice;
         
-        // Only buy if we have ZERO xandSOL (need something to sell on first trade)
+        // Only buy if we have ZERO tokens (need something to sell on first trade)
         if (currentBalance === 0 || currentBalance < 0.001) {
-            console.log(`💰 No xandSOL balance. Buying $${INITIAL_XANDSOL_USD} for initial SELL trade...`);
+            console.log(`💰 No ${tokenSymbol} balance. Buying $${INITIAL_XANDSOL_USD} for initial SELL trade...`);
             
             // Get SOL price
             const solPrice = await getSolPrice();
@@ -422,7 +453,7 @@ async function ensureMinimalXandSol(currentBalance: number, xandSolPrice: number
 
             const quote = await getQuote(SOL_MINT.toString(), TOKEN_MINT.toString(), lamports);
             if (!quote) {
-                console.error('❌ Failed to get initial purchase quote');
+                console.warn('⏳ No trading route for initial purchase (Sanctum may not be active yet). Skipping initial buy.');
                 return;
             }
 
@@ -434,7 +465,7 @@ async function ensureMinimalXandSol(currentBalance: number, xandSolPrice: number
 
             const result = await executeSwap(swapTx);
             if (result.txid) {
-                console.log(`✅ Initial Purchase Successful! Bought $${INITIAL_XANDSOL_USD} worth of xandSOL using ${solAmount.toFixed(4)} SOL`);
+                console.log(`✅ Initial Purchase Successful! Bought $${INITIAL_XANDSOL_USD} worth of ${tokenSymbol} using ${solAmount.toFixed(4)} SOL`);
                 console.log(`   TX: https://solscan.io/tx/${result.txid}`);
                 // Wait for transaction to settle
                 await new Promise(resolve => setTimeout(resolve, 3000));
@@ -442,10 +473,10 @@ async function ensureMinimalXandSol(currentBalance: number, xandSolPrice: number
                 console.error('❌ Initial Purchase Failed.');
             }
         } else {
-            console.log(`✅ xandSOL balance available: ${currentBalance.toFixed(4)} xandSOL ($${currentUsdValue.toFixed(2)}). Ready for initial SELL.`);
+            console.log(`✅ ${tokenSymbol} balance available: ${currentBalance.toFixed(4)} ${tokenSymbol} ($${currentUsdValue.toFixed(2)}). Ready for initial SELL.`);
         }
     } catch (error) {
-        console.error('Error during initial xandSOL check:', error);
+        console.error(`Error during initial ${tokenSymbol} check:`, error);
     }
 }
 

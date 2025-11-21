@@ -81,15 +81,16 @@ pm2 logs xandsol-bot
 
 ## How It Works
 
-1. **Startup Check:** Ensures minimum SOL balance and buys $10 xandSOL if zero (for initial sell)
-2. **Price Discovery:** Fetches real-time SOL and xandSOL prices from Jupiter (with fallback)
-3. **Buy Cycle:** Converts $10 worth of SOL to xandSOL (every even hour)
-4. **Sell Cycle:** Sells ALL xandSOL balance back to SOL (every odd hour) - ensures known state
+1. **Startup Check:** Ensures minimum SOL balance and buys $10 of token if zero (for initial sell)
+2. **Price Discovery:** Fetches real-time SOL and token prices from Jupiter (with fallback)
+3. **Buy Cycle:** Converts $10 worth of SOL to token (every even hour)
+4. **Sell Cycle:** Sells ALL token balance back to SOL (every odd hour) - ensures known state
 5. **Auto Gas:** Maintains minimum 0.02 SOL for transaction fees, auto-tops up from USDC if needed
 6. **Auto Balance:** Converts $50 USDC to SOL when trading balance drops, retries failed trades
-7. **Circuit Breaker:** Pauses bot after 3 consecutive failures to prevent runaway gas costs
-8. **USD Tracking:** Displays real-time USD values for all SOL, xandSOL, and USDC balances
-9. **Scheduling:** Cron runs trades every hour alternating buy/sell
+7. **Route Handling:** Gracefully skips cycles when no route available (e.g., Sanctum LST routing early in epoch)
+8. **Circuit Breaker:** Pauses bot after 3 consecutive failures to prevent runaway gas costs
+9. **USD Tracking:** Displays real-time USD values for all SOL, token, and USDC balances
+10. **Scheduling:** Cron runs trades every hour alternating buy/sell
 
 ## Safety Features
 
@@ -98,5 +99,25 @@ pm2 logs xandsol-bot
 - **Low Slippage:** Default 0.1% slippage tolerance (configurable)
 - **Balance Checks:** Validates sufficient funds before every trade
 - **Retry Logic:** Attempts USDC→SOL conversion and retries if initial trade fails
+- **Graceful Route Handling:** Skips cycles when no trading route available (e.g., Sanctum LST routing early in epoch)
 - **Gas Protection:** Always reserves 0.02 SOL minimum for transaction fees
 - **USD Value Tracking:** All balances shown in both native units and USD
+
+## Troubleshooting
+
+### "No trading route available" / "COULD_NOT_FIND_ANY_ROUTE"
+
+This is **expected behavior** for Liquid Staking Tokens (LSTs) like xandSOL that use Sanctum's router:
+
+- **Sanctum LST routing may not be active early in each epoch**
+- The bot will **gracefully skip that cycle** and retry on the next scheduled hour
+- This is **not a failure** - the circuit breaker will not trigger
+- Once Sanctum routing becomes available (usually after the first few minutes of the epoch), trades will resume normally
+
+**What you'll see:**
+```
+⏳ No trading route available (Sanctum LST routing may not be active yet). Will retry next cycle.
+⏭️  Skipping this BUY cycle. Will retry on next scheduled cycle.
+```
+
+**No action needed** - just let the bot continue running!
